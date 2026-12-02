@@ -1,9 +1,117 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 const activeCategory = ref('همه')
 const search = ref('')
 const categoryScroller = ref(null)
+
+// سبد سفارش: اطلاعات در مرورگر کاربر ذخیره می‌شود
+const CART_STORAGE_KEY = 'cafe-chi-cart'
+
+const readCart = () => {
+  try {
+    const savedCart = localStorage.getItem(CART_STORAGE_KEY)
+    const parsedCart = savedCart ? JSON.parse(savedCart) : []
+
+    return Array.isArray(parsedCart)
+      ? parsedCart.filter(
+          (item) =>
+            item &&
+            typeof item.id === 'string' &&
+            typeof item.name === 'string' &&
+            typeof item.image === 'string' &&
+            Number.isFinite(Number(item.price)) &&
+            Number.isInteger(Number(item.quantity)) &&
+            Number(item.quantity) > 0,
+        )
+      : []
+  } catch {
+    return []
+  }
+}
+
+const cart = ref(readCart())
+const isCartOpen = ref(false)
+
+watch(
+  cart,
+  (newCart) => {
+    try {
+      localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(newCart))
+    } catch (error) {
+      console.error('ذخیره سبد سفارش انجام نشد:', error)
+    }
+  },
+  { deep: true },
+)
+
+const toEnglishDigits = (value) =>
+  String(value)
+    .replace(/[۰-۹]/g, (digit) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(digit))
+    .replace(/[٠-٩]/g, (digit) => '٠١٢٣٤٥٦٧٨٩'.indexOf(digit))
+
+const getNumericPrice = (value) => {
+  const normalized = toEnglishDigits(value).replace(/[,٬\s]/g, '')
+
+  // قیمت‌های بازه‌ای مثل «۸۰ - ۱۰۰» و موارد استعلامی
+  // تا زمان مشخص شدن قیمت دقیق قابل ثبت سفارش نیستند.
+  if (!normalized || !/^\d+(\.\d+)?$/.test(normalized)) return null
+
+  const price = Number(normalized)
+  return Number.isFinite(price) && price > 0 ? price : null
+}
+
+const formatPrice = (value) => new Intl.NumberFormat('fa-IR').format(Number(value) || 0)
+
+const cartCount = computed(() => cart.value.reduce((total, item) => total + item.quantity, 0))
+
+const cartTotal = computed(() =>
+  cart.value.reduce((total, item) => total + item.price * item.quantity, 0),
+)
+
+const addToCart = (item) => {
+  if (item.numericPrice === null) return
+
+  const existingItem = cart.value.find((cartItem) => cartItem.id === item.id)
+
+  if (existingItem) {
+    existingItem.quantity += 1
+  } else {
+    cart.value.push({
+      id: item.id,
+      name: item.name,
+      image: item.image,
+      price: item.numericPrice,
+      quantity: 1,
+    })
+  }
+
+  isCartOpen.value = true
+}
+
+const increaseQuantity = (itemId) => {
+  const item = cart.value.find((cartItem) => cartItem.id === itemId)
+  if (item) item.quantity += 1
+}
+
+const decreaseQuantity = (itemId) => {
+  const item = cart.value.find((cartItem) => cartItem.id === itemId)
+  if (!item) return
+
+  if (item.quantity <= 1) {
+    removeFromCart(itemId)
+  } else {
+    item.quantity -= 1
+  }
+}
+
+const removeFromCart = (itemId) => {
+  cart.value = cart.value.filter((item) => item.id !== itemId)
+}
+
+const clearCart = () => {
+  cart.value = []
+}
 
 const categories = [
   'همه',
@@ -96,8 +204,8 @@ const menu = [
   {
     category: 'قهوه',
     items: [
-      ['اسپرسو روبوستا', '۸۰ - ۱۰۰'],
-      ['اسپرسو عربیکا', '۱۱۰ - ۱۳۰'],
+      ['اسپرسو روبوستا', '۱۰۰'],
+      ['اسپرسو عربیکا', '۱۳۰'],
       ['اسپیرلوکس', '۱۵۰'],
       ['آمریکانو', '۱۳۰'],
       ['لاته', '۱۶۰'],
@@ -289,8 +397,10 @@ const filteredItems = computed(() => {
       ...group,
       items: group.items
         .map(([name, price], index) => ({
+          id: `${group.category}-${name}`,
           name,
           price,
+          numericPrice: getNumericPrice(price),
           image: getImage(group.category, index),
         }))
         .filter((item) => item.name.includes(query)),
@@ -336,10 +446,37 @@ const clearSearch = () => {
           </div>
         </div>
 
-        <div class="hidden text-left sm:block">
-          <p class="text-xs font-medium text-[#8c7867]">تجربه‌ای از طعم و آرامش</p>
+        <div class="flex items-center gap-3">
+          <div class="hidden text-left sm:block">
+            <p class="text-xs font-medium text-[#8c7867]">تجربه‌ای از طعم و آرامش</p>
 
-          <p class="mt-1 text-[10px] tracking-wider text-[#b19b84]">COFFEE • FOOD • MOMENTS</p>
+            <p class="mt-1 text-[10px] tracking-wider text-[#b19b84]">COFFEE • FOOD • MOMENTS</p>
+          </div>
+
+          <button
+            @click="isCartOpen = true"
+            type="button"
+            class="relative flex h-11 items-center gap-2 rounded-xl border border-[#e4d6c7] bg-[#fffdf9] px-3 text-xs font-bold text-[#76533c] shadow-sm transition hover:border-[#a47d5d]"
+            aria-label="مشاهده سبد سفارش"
+          >
+            <svg
+              class="h-5 w-5"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+            >
+              <path d="M3 3h2l2.2 11.2a2 2 0 0 0 2 1.6h7.9a2 2 0 0 0 2-1.6L21 7H6" />
+              <circle cx="10" cy="20" r="1" />
+              <circle cx="18" cy="20" r="1" />
+            </svg>
+            <span class="hidden sm:inline">سبد سفارش</span>
+            <span
+              class="flex min-w-5 h-5 items-center justify-center rounded-full bg-[#76533c] px-1 text-[10px] text-white"
+            >
+              {{ cartCount }}
+            </span>
+          </button>
         </div>
       </div>
     </header>
@@ -480,52 +617,87 @@ const clearSearch = () => {
           </div>
 
           <!-- PRODUCT GRID -->
-          <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4 xl:grid-cols-5">
+          <div
+            class="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-5 lg:grid-cols-4 xl:grid-cols-5"
+          >
             <article
               v-for="item in group.items"
               :key="item.name"
-              class="group overflow-hidden rounded-[20px] border border-[#eae0d4] bg-[#fffdf9] transition-all duration-300 hover:-translate-y-1 hover:border-[#c9b39d] hover:shadow-lg hover:shadow-[#76533c]/10"
+              class="group flex min-w-0 flex-col overflow-hidden rounded-2xl border border-[#eae0d4] bg-[#fffdf9] transition-all duration-300 hover:-translate-y-1 hover:border-[#c9b39d] hover:shadow-lg hover:shadow-[#76533c]/10 sm:rounded-[20px]"
             >
-              <!-- PRODUCT IMAGE -->
-              <div class="relative aspect-[4/3] overflow-hidden bg-[#eee5da]">
+              <div class="relative aspect-[5/4] overflow-hidden bg-[#eee5da] sm:aspect-[4/3]">
                 <img
                   :src="item.image"
                   :alt="item.name"
                   loading="lazy"
                   class="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"
                 />
-
                 <div
                   class="absolute inset-0 bg-gradient-to-t from-black/20 via-transparent to-transparent"
                 ></div>
-
                 <span
-                  class="absolute right-3 top-3 rounded-lg border border-white/50 bg-[#fffaf2]/90 px-3 py-1.5 text-[10px] font-bold text-[#76533c] backdrop-blur-md"
+                  class="absolute right-2 top-2 rounded-lg border border-white/50 bg-[#fffaf2]/90 px-2 py-1 text-[9px] font-bold text-[#76533c] backdrop-blur-md sm:right-3 sm:top-3 sm:px-3 sm:py-1.5 sm:text-[10px]"
                 >
                   {{ group.category }}
                 </span>
               </div>
 
-              <!-- PRODUCT INFO -->
-              <div class="p-3 sm:p-4">
-                <h4 class="min-h-11 text-sm font-bold leading-7 text-[#49372b]">
-                  {{ item.name }}
-                </h4>
+              <div class="flex flex-1 flex-col p-2.5 sm:p-4">
+                <div class="min-h-[42px] sm:min-h-[52px]">
+                  <h4
+                    class="line-clamp-2 text-xs font-extrabold leading-6 text-[#49372b] sm:text-base sm:leading-7"
+                  >
+                    {{ item.name }}
+                  </h4>
+                </div>
 
                 <div
-                  class="mt-3 flex items-center justify-between gap-2 border-t border-[#eee5db] pt-3"
+                  class="mt-2 flex min-w-0 items-center justify-between gap-1 rounded-lg border border-[#eee5db] bg-[#faf7f1] px-2 py-2 sm:mt-3 sm:rounded-xl sm:px-3 sm:py-2.5"
                 >
-                  <span class="text-[10px] text-[#a28d78]"> قیمت </span>
-
-                  <div class="flex items-center gap-1">
-                    <span v-if="item.price" class="text-sm font-black text-[#76533c]">
-                      {{ item.price }}
-                    </span>
-
-                    <span v-else class="text-[11px] font-semibold text-[#a28d78]"> استعلام </span>
-
-                    <span v-if="item.price" class="text-[10px] text-[#a28d78]"> تومان </span>
+                  <span class="shrink-0 text-[9px] font-medium text-[#a28d78] sm:text-xs"
+                    >قیمت</span
+                  >
+                  <div class="flex min-w-0 items-center gap-1">
+                    <span
+                      v-if="item.price"
+                      class="truncate text-[11px] font-black text-[#76533c] sm:text-base"
+                      >{{ item.price }}</span
+                    >
+                    <span v-else class="text-[10px] font-semibold text-[#a28d78] sm:text-[11px]"
+                      >استعلام</span
+                    >
+                    <span
+                      v-if="item.price"
+                      class="shrink-0 text-[8px] text-[#a28d78] sm:text-[10px]"
+                      >تومان</span
+                    >
                   </div>
+                </div>
+
+                <button
+                  v-if="item.numericPrice !== null"
+                  @click="addToCart(item)"
+                  type="button"
+                  class="mt-2.5 flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[#76533c] px-2 py-2 text-[10px] font-bold text-white transition-all duration-300 hover:bg-[#60422f] active:scale-[0.97] sm:mt-3 sm:min-h-11 sm:gap-2 sm:rounded-xl sm:px-3 sm:py-3 sm:text-xs"
+                >
+                  <svg
+                    class="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                  >
+                    <path d="M12 5v14M5 12h14" stroke-linecap="round" />
+                  </svg>
+                  <span class="sm:hidden">افزودن</span>
+                  <span class="hidden sm:inline">افزودن به سفارش</span>
+                </button>
+
+                <div
+                  v-else
+                  class="mt-2.5 flex min-h-9 items-center justify-center rounded-lg border border-dashed border-[#e5d8c9] bg-[#f7f2eb] px-1.5 py-2 text-center text-[9px] font-medium leading-4 text-[#9b8169] sm:mt-3 sm:min-h-11 sm:rounded-xl sm:px-2 sm:text-xs"
+                >
+                  قیمت نیاز به استعلام دارد
                 </div>
               </div>
             </article>
@@ -556,6 +728,148 @@ const clearSearch = () => {
         </button>
       </div>
     </section>
+
+    <!-- CART DRAWER -->
+    <div
+      v-if="isCartOpen"
+      class="fixed inset-0 z-[70] flex justify-end bg-[#24180f]/45 backdrop-blur-[2px]"
+      @click.self="isCartOpen = false"
+    >
+      <aside
+        class="flex h-full w-full max-w-md flex-col border-r border-[#e7ddd1] bg-[#fffdf9] shadow-2xl"
+        aria-label="سبد سفارش"
+      >
+        <div class="flex items-center justify-between border-b border-[#eee5db] px-5 py-5">
+          <div>
+            <h3 class="text-lg font-black text-[#49372b]">سبد سفارش</h3>
+            <p class="mt-1 text-xs text-[#a28d78]">{{ cartCount }} آیتم انتخاب‌شده</p>
+          </div>
+
+          <button
+            @click="isCartOpen = false"
+            type="button"
+            class="flex h-9 w-9 items-center justify-center rounded-xl bg-[#f3eee7] text-lg text-[#76533c] transition hover:bg-[#eadfd2]"
+            aria-label="بستن سبد سفارش"
+          >
+            ×
+          </button>
+        </div>
+
+        <div v-if="cart.length" class="flex-1 space-y-3 overflow-y-auto p-4">
+          <article
+            v-for="item in cart"
+            :key="item.id"
+            class="flex gap-3 rounded-2xl border border-[#eee5db] bg-white p-3"
+          >
+            <img
+              :src="item.image"
+              :alt="item.name"
+              class="h-20 w-20 shrink-0 rounded-xl object-cover"
+            />
+
+            <div class="min-w-0 flex-1">
+              <h4 class="truncate text-sm font-bold text-[#49372b]">{{ item.name }}</h4>
+              <p class="mt-1 text-xs font-semibold text-[#8f7258]">
+                {{ formatPrice(item.price) }} تومان
+              </p>
+
+              <div class="mt-3 flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 rounded-lg bg-[#f5f0e9] p-1">
+                  <button
+                    @click="increaseQuantity(item.id)"
+                    type="button"
+                    class="flex h-7 w-7 items-center justify-center rounded-md bg-white text-base font-bold text-[#76533c] shadow-sm"
+                    :aria-label="`افزایش تعداد ${item.name}`"
+                  >
+                    +
+                  </button>
+                  <span class="min-w-5 text-center text-xs font-black text-[#49372b]">
+                    {{ formatPrice(item.quantity) }}
+                  </span>
+                  <button
+                    @click="decreaseQuantity(item.id)"
+                    type="button"
+                    class="flex h-7 w-7 items-center justify-center rounded-md bg-white text-base font-bold text-[#76533c] shadow-sm"
+                    :aria-label="`کاهش تعداد ${item.name}`"
+                  >
+                    −
+                  </button>
+                </div>
+
+                <span class="text-xs font-black text-[#49372b]">
+                  {{ formatPrice(item.price * item.quantity) }} تومان
+                </span>
+              </div>
+            </div>
+
+            <button
+              @click="removeFromCart(item.id)"
+              type="button"
+              class="h-8 w-8 shrink-0 rounded-lg text-[#b28b76] transition hover:bg-[#fbefeb] hover:text-red-600"
+              :aria-label="`حذف ${item.name}`"
+            >
+              <svg
+                class="mx-auto h-4 w-4"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+              >
+                <path d="M4 7h16M10 11v6M14 11v6M5 7l1 14h12l1-14M9 7V4h6v3" />
+              </svg>
+            </button>
+          </article>
+        </div>
+
+        <div v-else class="flex flex-1 flex-col items-center justify-center px-6 text-center">
+          <div
+            class="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-[#f1e9df] text-3xl"
+          >
+            🛒
+          </div>
+          <h4 class="text-base font-black text-[#49372b]">سبد سفارش خالی است</h4>
+          <p class="mt-2 text-xs leading-6 text-[#a28d78]">
+            از منو محصولات مورد علاقه‌ات را انتخاب کن.
+          </p>
+          <button
+            @click="isCartOpen = false"
+            type="button"
+            class="mt-5 rounded-xl bg-[#76533c] px-5 py-3 text-xs font-bold text-white transition hover:bg-[#60422f]"
+          >
+            بازگشت به منو
+          </button>
+        </div>
+
+        <div v-if="cart.length" class="border-t border-[#eee5db] bg-[#faf6f0] p-5">
+          <div class="mb-4 flex items-center justify-between">
+            <span class="text-sm font-bold text-[#8f7965]">مبلغ کل سفارش</span>
+            <span class="text-lg font-black text-[#76533c]">
+              {{ formatPrice(cartTotal) }} تومان
+            </span>
+          </div>
+
+          <div class="flex gap-2">
+            <button
+              @click="clearCart"
+              type="button"
+              class="rounded-xl border border-[#e4d6c7] px-4 py-3 text-xs font-bold text-[#8f7258] transition hover:bg-white"
+            >
+              پاک کردن
+            </button>
+            <button
+              @click="isCartOpen = false"
+              type="button"
+              class="flex-1 rounded-xl bg-[#76533c] px-4 py-3 text-xs font-bold text-white transition hover:bg-[#60422f]"
+            >
+              ادامه انتخاب
+            </button>
+          </div>
+          <p class="mt-3 text-center text-[10px] leading-5 text-[#a28d78]">
+            سفارش فعلاً فقط در همین مرورگر ذخیره می‌شود و هنوز برای کافه ارسال نمی‌شود.
+          </p>
+        </div>
+      </aside>
+    </div>
 
     <!-- FOOTER -->
     <footer class="border-t border-[#e7ddd1] bg-[#f1e9df]">
